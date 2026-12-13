@@ -1,4 +1,4 @@
-﻿# crypto-data-pipeline
+# crypto-data-pipeline
 
 Pipeline de engenharia de dados para mercado de criptomoedas, com fluxo ponta a ponta:
 
@@ -128,19 +128,38 @@ SELECT COUNT(*) FROM analytics.mart_crypto_daily_metrics;
 - separar claramente ingestao, carga e transformacao para facilitar manutencao.
 
 ## Limites atuais
-- CI basico implementado (validacoes de sintaxe, compose e dbt parse), sem pipeline de deploy ainda;
+- CI com validacoes de sintaxe, compose, dbt parse, contratos de entrada e testes de carga em PostgreSQL; sem pipeline de deploy;
 - sem deploy em nuvem;
 - dashboard com camada inicial (queries base), sem produto visual final publicado.
 
 ## Proximos passos
-1. Evoluir o CI para incluir testes de integracao com banco efemero.
+1. Vincular cada execucao do Airflow ao caminho exato de seu arquivo raw, evitando depender do arquivo mais recente em execucoes concorrentes.
 2. Evoluir data lake para S3 mantendo compatibilidade local.
 3. Incluir monitoramento e alertas no Airflow.
 4. Publicar dashboard final com KPI de preco, volume e variacao 24h.
 
 ## Qualidade e governanca
 - License: MIT (`LICENSE`).
-- CI pipeline: GitHub Actions (`.github/workflows/ci.yml`) validating Python syntax, Docker Compose config and dbt parse.
+- CI pipeline: GitHub Actions (`.github/workflows/ci.yml`) validando sintaxe Python, Docker Compose, dbt parse, contratos de entrada e carga em PostgreSQL efemero.
 - Collaboration guide: `CONTRIBUTING.md` with commit style and PR checklist.
+
+## Confiabilidade: o que testar e explicar
+
+O loader valida o contrato do snapshot antes de abrir a conexao: timestamp com fuso,
+lista nao vazia, IDs presentes e unicos e contagem declarada consistente.
+Um lote vazio e tratado como erro de qualidade, sem modificar a tabela existente.
+
+Os testes de integracao verificam tres comportamentos:
+
+- Carregar duas vezes o mesmo snapshot mantem a quantidade de registros de negocio.
+- Um novo timestamp preserva o historico do mesmo ativo.
+- Uma falha de conversao numerica no lote desfaz toda a transacao, preservando o estado anterior.
+
+Idempotencia aqui se refere aos registros de negocio. O campo tecnico `loaded_at`
+e atualizado no upsert; executar novamente a ingestao tambem gera um novo snapshot.
+Isso nao representa processamento exactly-once nem cobre concorrencia entre DAGs.
+
+Instrucoes e casos de treino: [docs/confiabilidade.md](docs/confiabilidade.md).
+
 
 
