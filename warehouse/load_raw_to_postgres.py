@@ -1,7 +1,8 @@
-﻿import argparse
+import argparse
 import json
 import logging
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +25,34 @@ def _read_snapshot(path: Path) -> tuple[list[dict[str, Any]], str]:
     if not isinstance(payload, dict) or "data" not in payload:
         raise ValueError(f"Invalid raw file format: {path}")
     records = payload["data"]
-    snapshot_at = payload.get("metadata", {}).get("ingested_at_utc")
-    if not isinstance(records, list) or not snapshot_at:
-        raise ValueError(f"Missing required fields in raw file: {path}")
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, dict):
+        raise ValueError("Snapshot metadata must be an object.")
+    snapshot_at = metadata.get("ingested_at_utc")
+    if not isinstance(records, list) or not records:
+        raise ValueError("Snapshot data must be a non-empty list.")
+    if not isinstance(snapshot_at, str):
+        raise ValueError("Snapshot timestamp must be an ISO 8601 string.")
+    try:
+        parsed_at = datetime.fromisoformat(snapshot_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Snapshot timestamp must be a valid ISO 8601 value.") from exc
+    if parsed_at.tzinfo is None or parsed_at.utcoffset() is None:
+        raise ValueError("Snapshot timestamp must include a timezone.")
+    if "record_count" in metadata:
+        declared_count = metadata["record_count"]
+        if type(declared_count) is not int or declared_count != len(records):
+            raise ValueError("Declared record_count does not match snapshot data.")
+    seen_ids = set()
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise ValueError(f"Record {index} must be an object.")
+        coin_id = record.get("id")
+        if not isinstance(coin_id, str) or not coin_id.strip():
+            raise ValueError(f"Record {index} must have a non-empty string id.")
+        if coin_id in seen_ids:
+            raise ValueError(f"Duplicate coin id in snapshot: {coin_id}")
+        seen_ids.add(coin_id)
     return records, snapshot_at
 
 
@@ -99,8 +125,11 @@ def load_raw_file_to_postgres(raw_file: Path, db_url: str) -> int:
             }
         )
 
-    with engine.begin() as connection:
-        connection.execute(insert_sql, rows)
+    try:
+        with engine.begin() as connection:
+            connection.execute(insert_sql, rows)
+    finally:
+        engine.dispose()
 
     return len(rows)
 
@@ -127,3 +156,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
